@@ -12,8 +12,11 @@ the version used.
 
 ## Scope
 
-This is a rule specification, not an implemented bidding strategy. Experiment
-001 compares this strategy with Natural 1H on the same deals:
+This document freezes the opening-only version 1.0.0. The implementation is
+`FlanneryExperimentStrategy` in `pipeline/bidding_strategy.py`. Version 1.1.0
+adds only explicitly sourced rebids after 2NT; see
+[`001-flannery-rules-v1.1.md`](001-flannery-rules-v1.1.md).
+Experiment 001 compares this strategy with Natural 1H on the same deals:
 
 - South is dealer and opener.
 - South has 11–15 HCP inclusive, exactly five hearts, and exactly four
@@ -33,9 +36,8 @@ configuration. It must not receive partner/opponent cards, the complete deal,
 DDS results, future calls, contract potential, scores, or prior simulation
 statistics.
 
-The general auction, DDS, scoring, and experiment structures already exist in
-the repository. No Flannery call-selection implementation exists. This file
-does not add one.
+The general auction, DDS, scoring, and experiment structures already exist
+in the repository. This version specifies only the opening action.
 
 ## Opening rule
 
@@ -46,14 +48,14 @@ conditions may be added.
 
 ## Response rules
 
-**UNDEFINED - DOMAIN DECISION REQUIRED.** No response to 2D has been approved.
-For example, no suit, notrump, pass, strength, fit, forcing, or artificial
-meaning is specified here.
+**UNDEFINED IN VERSION 1.0.0.** Response rules are specified only in part by
+the source adopted for version 1.1.0. The 1.1.0 rules do not provide enough
+information to select every response.
 
 ## Opener rebids
 
-**UNDEFINED - DOMAIN DECISION REQUIRED.** No South continuation after a North
-response has been approved.
+**UNDEFINED IN VERSION 1.0.0.** Version 1.1.0 adds only rebids after the
+specific 2D-Pass-2NT auction; all other South continuations remain uncovered.
 
 ## Responder continuations
 
@@ -84,10 +86,9 @@ specified for this version.
 ## Unsupported auction states
 
 All North/South actions after the specified South 2D opening are uncovered
-until response and continuation rules are approved. This includes every
-North response, every South rebid, every subsequent North call, and any
-unexpected auction state. Those states must be reported as uncovered; the
-strategy must not silently choose Pass or any other call.
+in version 1.0.0. Version 1.1.0 adds selected South rebids after 2D-Pass-2NT;
+see its rule document. Other uncovered states must not silently choose Pass
+or any other call.
 
 The always-pass policy applies only to East and West. It does not define a
 North/South action.
@@ -109,13 +110,13 @@ rule or a permitted call.
 
 ## Rule traceability
 
-When rules are approved and implemented, each decision should record at least
-`strategy_id`, `strategy_version`, acting seat, `rule_id`, and call. The
-opening rule identifier above is a documentation identifier only; no
-executable trace currently exists.
+Each decision should record at least `strategy_id`, `strategy_version`,
+acting seat, `rule_id`, and call. The minimal paired runner records the
+version 1.0.0 opening rule and opponent pass; it does not yet execute the
+version 1.1.0 rebid rules.
 
 ## Approval status
 
-Only the Experiment 001 opening action is specified. Response and
-continuation rules remain unapproved. Do not implement Flannery bidding logic
-until a bridge-domain expert supplies and approves the missing rules.
+Version 1.0.0 specifies only the opening action. Version 1.1.0 uses the
+explicit rebids from the cited BridgeBum source, while retaining uncovered
+states wherever that source does not define a deterministic call.

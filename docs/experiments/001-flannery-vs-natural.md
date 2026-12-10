@@ -22,12 +22,19 @@ BridgeLab currently contains:
   structures; and
 - a React interface for exploring loaded statistical datasets.
 
-The repository does **not** implement Flannery or Natural 1H bidding
-strategies, an always-pass strategy, a strategy runner, or the paired
-Experiment 001 evaluation and aggregation. The experiment model and result
-types are building blocks, not an executing experiment. At inspection,
-`web/public/data` contains no verified dataset and `pipeline/output` contains
-no completed dataset, so there are no Experiment 001 results to report.
+The repository implements the frozen Flannery 2D and Natural 1H opening
+actions, the East/West Always Pass policy, and a minimal paired opening runner
+in `pipeline/bidding_strategy.py` and `pipeline/experiment_runner.py`. The
+runner verifies the shared eligible deal, records the opening and West's Pass,
+then stops at North's uncovered response state. It does not complete an
+auction or calculate DDS, scores, or aggregates. The experiment model and
+evaluation types remain building blocks rather than a complete experiment.
+Flannery strategy version 1.1.0 separately implements selected opener rebids
+after 2D-Pass-2NT from the cited BridgeBum source; the runner still uses
+version 1.0.0, and the 2NT response itself remains uncovered.
+At inspection, `web/public/data` contains no verified dataset and
+`pipeline/output` contains no completed dataset, so there are no Experiment
+001 results to report.
 
 The experiment must keep these questions separate:
 
@@ -75,7 +82,7 @@ Eligibility is determined before either bidding strategy runs.
 | East/West | No pre-filter | No opponent-hand eligibility filter |
 | Dealer | South | Fixed by this experiment; not assigned in generated dataset rows |
 | Vulnerability | None | Fixed by this experiment; not assigned in generated dataset rows |
-| Opponent bidding | Always pass | Fixed by this experiment; no strategy implementation currently exists |
+| Opponent bidding | Always pass | Implemented for East/West in the minimal opening runner |
 
 The conceptual eligibility predicate is:
 
@@ -151,8 +158,8 @@ legally entitled to act. Do not omit opponent seats from the auction
 sequence. This policy specifies only East/West actions; it does not fill
 undefined North/South strategy states.
 
-The auction model can represent all four seats, but no Always Pass strategy
-implementation currently exists.
+The minimal runner applies Always Pass when West acts after the specified
+South opening. North/South actions after the opening remain uncovered.
 
 ## 7. Strategy A: Flannery
 
@@ -209,10 +216,9 @@ Every future bidding decision must be traceable to:
 - `rule_id`; and
 - call.
 
-The two rule documents assign identifiers to the specified opening rules for
-documentation. There is no executable bidding trace yet. Future results
-must not imply that these documentation IDs were used by an implementation
-until that implementation exists.
+The opening runner records the rule IDs for the two specified opening actions
+and West's Always Pass action. This is only an opening-stage trace, not a
+completed auction or an effectiveness result.
 
 ## 11. Information boundary
 
@@ -229,11 +235,11 @@ A strategy must not access partner cards, opponent cards, the complete deal,
 DDS results, future calls, final-contract potential, duplicate scores, or
 statistical results from previous simulations.
 
-The existing `pipeline/bidding_strategy.py` `StrategyState` includes the
-acting player's hand, seat, vulnerability, dealer, and auction. It does not
-include other hands or DDS results. This is currently an interface boundary,
-not an executed/sandboxed strategy runner; future implementation and tests
-must preserve and enforce it.
+The `pipeline/bidding_strategy.py` `StrategyState` includes the acting
+player's hand, seat, vulnerability, dealer, and auction. It does not include
+other hands or DDS results. The minimal opening runner constructs a separate
+state for each acting seat; future execution and tests must preserve and
+enforce this boundary.
 
 ## 12. No double-dummy information leakage
 
@@ -250,12 +256,12 @@ Deal
   -> statistical comparison
 ```
 
-DDS must never inform a bidding decision. The current offline pipeline
-calculates all denomination/declarer DDS values while generating its dataset
-and does not run auctions. A future experiment runner must not expose or
-consult those values until the final contract is known; it must not use
-unrelated denominations to change calls. Tests should make accidental DDS
-access from strategy code difficult or impossible.
+DDS must never inform a bidding decision. The current offline pipeline calculates all denomination/declarer DDS values
+while generating its dataset. The opening runner does not read DDS values and
+stops before a completed auction. Any future experiment runner must not
+expose or consult DDS values until the final contract is known; it must not
+use unrelated denominations to change calls. Tests should make accidental
+DDS access from strategy code difficult or impossible.
 
 ## 13. Paired experiment design
 
@@ -588,12 +594,12 @@ bridge knowledge; they do not supply executable bidding logic.
 
 ## 32. Current task scope
 
-This step updates this experimental specification and creates the two
-auditable rule specifications. It reuses the repository architecture and
-does not:
+The original specification step updated this experimental specification and
+created the two auditable rule specifications. The later minimal opening
+runner is documented in section 1. The repository still does not:
 
-- implement Flannery or Natural 1H responder logic;
-- implement bidding strategies or a strategy runner;
+- implement Flannery or Natural 1H responder or continuation logic;
+- complete auctions or calculate experiment DDS, scores, or aggregates;
 - modify DDS, RNG, or duplicate scoring;
 - run a large simulation or generate statistical results; or
 - redesign the frontend.
@@ -630,11 +636,10 @@ authentication is required. If any validation fails, do not commit or push.
 
 ## 35. Stop condition
 
-After the experiment specification is updated, both bidding-rule documents
-exist, validation succeeds, and commit/push has been attempted as required,
-stop. Do not proceed to implementing bidding rules.
+The stop condition above applied to the original documentation-only task.
+The current implementation remains intentionally stopped at North's
+uncovered response state. Do not proceed to responder or continuation rules
+until the bridge-domain rules have been reviewed and approved.
 
-Report files created/changed, unresolved rules for both strategies, exact
-Python/TypeScript/build outcomes, commit hash if committed, and push result.
-The next phase begins only after the bridge-domain rules have been reviewed
-and approved.
+No effectiveness result may be reported while those strategy states remain
+uncovered.
