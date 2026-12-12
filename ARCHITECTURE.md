@@ -19,30 +19,47 @@ Yderligere skalering kræver måling af generatorhastighed, OLAP-rækker og brow
 
 ## 2. Arkitektur og dataflow
 
+Løsningen er opbygget med skarp adskillelse mellem **offline datagenerering/evaluering**, **meldemodel/eksperimenter** og **klientbaseret præsentation**:
+
 ```text
-Deterministisk RNG
+Spor A: Offline DDS + Browser OLAP-portal
+-----------------------------------------
+Deterministisk RNG (pipeline/rng.py)
         |
         v
-52-korts stok -> fire hænder
+52-korts stok -> fire hænder (deal_prng.py)
         |
         v
-endplay calc_all_tables
+endplay calc_all_tables (dds_engine.py)
         |
         v
-Rå Parquet-chunks
+Rå Parquet-chunks (1_generate_dds.py)
         |
         v
-DuckDB-aggregation
+DuckDB-aggregation (2_build_olap.py) + Sample/Manifest (3_build_samples.py, build_manifest.py)
         |
-        +----------------------+
-        v                      v
-bridge_olap.parquet     sample_deals.parquet
+        +----------------------+----------------------+
+        v                      v                      v
+bridge_olap.parquet     sample_deals.parquet     manifest.json
         |                      |
         v                      v
-GCS v1 / lokal fallback
+GCS v1 / lokal fallback (med fejlvisning ved manglende datasæt)
         |
         v
-Hyparquet -> TypedArrays -> React UI
+Hyparquet -> TypedArrays -> React UI (kun DDS-potentiale)
+
+Spor B: Melde- og eksperimentmotor (under opbygning)
+---------------------------------------------------
+Samme deal_id / seed -> fire hænder
+        |
+        v
+BiddingStrategy + Auction (bidding_strategy.py, auction.py)
+  |-- Uafklaret tilstand -> UncoveredStrategyState (ingen silent Pass-fallback)
+  v
+FinalContract / Pass-out
+        |
+        v
+endplay DDS + duplicate_scoring.py -> StrategyEvaluation / DealEvaluation (evaluation.py)
 ```
 
 ---
@@ -52,23 +69,41 @@ Hyparquet -> TypedArrays -> React UI
 ```text
 BridgeLab/
 ├── ARCHITECTURE.md
+├── README.md
+├── docs/
+│   ├── TASKS.md                  # Prioriteret opgavestruktur og næste skridt
+│   ├── research-methodology.md   # Metodiske krav til reproducerbarhed og adskillelse
+│   ├── dds-fixtures.json         # Faste PBN/DDS testvektorer
+│   ├── rng-vectors.json          # Delte Mulberry32/Fisher-Yates testvektorer
+│   └── experiments/
+│       ├── 001-flannery-vs-natural.md
+│       ├── 001-flannery-rules.md
+│       ├── 001-flannery-rules-v1.1.md
+│       └── 001-natural-rules.md
 ├── pipeline/
-│   ├── 1_generate_dds.py
-│   ├── 2_build_olap.py
-│   ├── 3_build_samples.py
-│   ├── deal_prng.py
-│   ├── dds_engine.py
-│   ├── rng.py
-│   ├── run_pipeline.py
+│   ├── 1_generate_dds.py         # Batch-generering + endplay DDS -> raw_chunks
+│   ├── 2_build_olap.py           # DuckDB-aggregation -> bridge_olap.parquet
+│   ├── 3_build_samples.py        # Sample-udtræk -> sample_deals.parquet
+│   ├── build_manifest.py         # Genererer manifest.json med SHA-256 og metadata
+│   ├── deal_prng.py              # Kortfordeling, HP-beregning og konventionsflags
+│   ├── dds_engine.py             # Double Dummy Solver-integration (endplay)
+│   ├── rng.py                    # Mulberry32 PRNG med modulo-afvisning
+│   ├── auction.py                # Uforanderlig Auction-, Call-, Bid- og FinalContract-model
+│   ├── bidding_strategy.py       # BiddingStrategy-protokol, RuleTrace og EXP-001 strategier
+│   ├── duplicate_scoring.py      # Isoleret duplikatscoring uden DDS/melde-afhængighed
+│   ├── experiment.py             # Reproducerbar Experiment-domænemodel
+│   ├── evaluation.py             # StrategyEvaluation og DealEvaluation datastrukturer
+│   ├── experiment_runner.py      # Minimal parret åbningsrunner for Experiment 001
+│   ├── run_pipeline.py           # Orkestrerer trin 1, 2 og 3
 │   ├── requirements.txt
 │   ├── config.yaml
-│   └── tests/
+│   └── tests/                    # test_auction, test_core, test_duplicate_scoring, test_experiment, test_manifest, verify_typescript_rng.js
 └── web/
-    ├── public/data/
     └── src/
+        ├── domain/bridge.ts      # Delte TypeScript-typer for meldinger, kontrakter og eksperimenter
         ├── components/
         ├── engine/
-        ├── pages/
+        ├── pages/                # HomePage, FlanneryPage, WeakTwoPage, MultiPage, PrecisionPage, ExplorerPage
         └── types/
 ```
 
@@ -280,17 +315,20 @@ Ved tvivl skal disse principper følge af ukendte domænevalg frem for at gætte
 
 ---
 
-## 14. Fremtidig budmodel
+## 14. Budmodel- og eksperimentarkitektur
 
-Budlogik er endnu ikke en del af den nuværende OLAP-portal.
-Når en budmodel tilføjes, skal den levere mindst:
+Budlogik er endnu ikke en del af den nuværende OLAP-portal i browseren, men det grundlæggende domæne- og eksperimentlag er etableret i `pipeline/` og spejlet som typer i `web/src/domain/bridge.ts`:
 
-- versioneret budmodel-ID
-- versionsført konventionskort
-- reference til samme deal-ID og seed
-- nåede kontrakter separat fra DDS-potentiale
-- reproducerbare agentbeslutninger
-- tests for åbning, svar, kontroføringer og kontraktslutning
+- **Meldeforløb (`pipeline/auction.py`):** Uforanderlig tilstandsmaskine (`Auction`, `Call`, `Bid`, `Seat`, `FinalContract`) med validering af lovlige meldinger og afslutning ved 3x Pass (eller 4x Pass ved Pass-out).
+- **Duplikatscoring (`pipeline/duplicate_scoring.py`):** Ren, isoleret kontraktscoring (`score_contract`, `Vulnerability`, `Denomination`, `DoubledState`) uden DDS- eller budafhængighed.
+- **Strategiprotokol (`pipeline/bidding_strategy.py`):** `BiddingStrategy`, `StrategyMetadata`, `StrategyState` (kun spillerens egne 13 kort, sæde, zone, meldeforløb) og `RuleTrace`. Udefinerede tilstande kaster `UncoveredStrategyState` i stedet for stille `Pass`-fallback.
+- **Eksperiment- og evalueringsmodeller (`pipeline/experiment.py`, `pipeline/evaluation.py`, `pipeline/experiment_runner.py`):** Definerer parrede eksperimenter (`Experiment`, `StrategyEvaluation`, `DealEvaluation`) på identiske `deal_id`'s. Den aktuelle runner (`run_paired_opening_experiment`) er bevidst begrænset til åbning + Vests Pas, indtil svar- og fortsættelsesregler er domænegodkendt.
+- **Manifest og sporbarhed (`pipeline/build_manifest.py`):** Dokumenterer deal-antal, seed-range, `endplay`-version, SHA-256-hashes og Git-commit i `manifest.json`.
 
-Budmodellen må ikke ændre eller regenerere hænder.
-Budmodellen må ikke sammenblandes med DDS-resultater i samme semantiske måling.
+Designkrav til den videre udbygning:
+
+- Budmodellen må aldrig ændre eller regenerere hænder.
+- Budmodellen må aldrig blandes sammen med DDS-potentiale i samme semantiske måling.
+- Ingen effektivitetsresultater må rapporteres, før alle relevante N/S-meldetilstande er dækket og testet.
+
+Se [docs/TASKS.md](docs/TASKS.md) for den konkrete opgavestruktur og rækkefølge, og [docs/experiments/001-flannery-vs-natural.md](docs/experiments/001-flannery-vs-natural.md) for den detaljerede specifikation af Experiment 001.
