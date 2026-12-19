@@ -11,7 +11,7 @@ import pyarrow.parquet as pq
 import pyarrow as pa
 
 from deal_prng import generate_deal, evaluate_hand
-from dds_engine import solve_deal
+from dds_engine import solve_deal, solve_deals_batch
 from rng import Mulberry32
 from endplay import Deal, Denom, Player
 from endplay.dds import calc_all_tables
@@ -54,6 +54,17 @@ def test_true_dds_accuracy():
         assert all(0 <= result[f"dds_{suit}_{player}"] <= 13
                    for suit in ("s", "h", "d", "c", "nt")
                    for player in ("n", "e", "s", "w"))
+
+
+def test_batched_dds_matches_single_deal():
+    seeds = (1, 42, 123456, 500, 9001)
+    hands_list = [generate_deal(seed) for seed in seeds]
+    batched = solve_deals_batch(hands_list, batch_size=2)
+    assert len(batched) == len(seeds)
+    for hands, batch_result in zip(hands_list, batched):
+        n_eval, e_eval, s_eval, w_eval = (evaluate_hand(hand) for hand in hands)
+        single_result = solve_deal(hands, n_eval, s_eval, e_eval, w_eval)
+        assert batch_result == single_result
 
 
 def test_olap_integrity(tmp_path):

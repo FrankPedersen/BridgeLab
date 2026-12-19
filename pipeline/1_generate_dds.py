@@ -23,7 +23,7 @@ if str(pipeline_dir) not in sys.path:
     sys.path.insert(0, str(pipeline_dir))
 
 from deal_prng import generate_deal, evaluate_hand, compute_conv_flags
-from dds_engine import solve_deal
+from dds_engine import MAX_DDS_BATCH, set_max_threads, solve_deals_batch
 
 
 def get_schema() -> pa.Schema:
@@ -52,11 +52,12 @@ def get_schema() -> pa.Schema:
     return pa.schema(fields)
 
 
-def _worker_process_range(start_id: int, count: int) -> tuple:
+def _worker_process_range(start_id: int, count: int, batch_size: int = MAX_DDS_BATCH, dds_threads: int = 1) -> tuple:
     """
-    Worker function executed in parallel across CPU cores.
-    Processes a slice of deals deterministically using true endplay DDS.
+    Worker function executed across CPU cores.
+    Processes a slice of deals deterministically using batched endplay DDS.
     """
+    set_max_threads(dds_threads)
     schema_names = [
         'deal_id', 'opener_hcp', 'spades', 'hearts', 'diamonds', 'clubs',
         'conv_flags', 'responder_hcp', 'spade_fit', 'heart_fit',
@@ -69,38 +70,48 @@ def _worker_process_range(start_id: int, count: int) -> tuple:
     cols = {name: [] for name in schema_names}
     candidates_count = 0
 
-    for i in range(count):
-        deal_id = start_id + i
-        n_cards, e_cards, s_cards, w_cards = generate_deal(deal_id)
+    for offset in range(0, count, batch_size):
+        batch_len = min(batch_size, count - offset)
+        deal_ids = []
+        hands_batch = []
+        n_evals = []
+        s_evals = []
+        conv_flags_batch = []
 
-        n_eval = evaluate_hand(n_cards)
-        s_eval = evaluate_hand(s_cards)
-        e_eval = evaluate_hand(e_cards)
-        w_eval = evaluate_hand(w_cards)
+        for j in range(batch_len):
+            deal_id = start_id + offset + j
+            n_cards, e_cards, s_cards, w_cards = generate_deal(deal_id)
+            n_eval = evaluate_hand(n_cards)
+            s_eval = evaluate_hand(s_cards)
+            deal_ids.append(deal_id)
+            hands_batch.append((n_cards, e_cards, s_cards, w_cards))
+            n_evals.append(n_eval)
+            s_evals.append(s_eval)
+            conv_flags_batch.append(compute_conv_flags(s_eval))
 
-        conv_flags = compute_conv_flags(s_eval)
-        dds = solve_deal((n_cards, e_cards, s_cards, w_cards), n_eval, s_eval, e_eval, w_eval)
+        dds_batch = solve_deals_batch(hands_batch, batch_size=batch_size)
 
-        cols['deal_id'].append(deal_id)
-        cols['opener_hcp'].append(s_eval['hcp'])
-        cols['spades'].append(s_eval['spades'])
-        cols['hearts'].append(s_eval['hearts'])
-        cols['diamonds'].append(s_eval['diamonds'])
-        cols['clubs'].append(s_eval['clubs'])
-        cols['conv_flags'].append(conv_flags)
-        cols['responder_hcp'].append(n_eval['hcp'])
-        cols['spade_fit'].append(s_eval['spades'] + n_eval['spades'])
-        cols['heart_fit'].append(s_eval['hearts'] + n_eval['hearts'])
-        cols['dds_s'].append(dds['dds_s'])
-        cols['dds_h'].append(dds['dds_h'])
-        cols['dds_d'].append(dds['dds_d'])
-        cols['dds_c'].append(dds['dds_c'])
-        cols['dds_nt'].append(dds['dds_nt'])
-        cols['opp_game'].append(dds['opp_game'])
-        for suit in ('s', 'h', 'd', 'c', 'nt'):
-            for player in ('n', 'e', 's', 'w'):
-                cols[f'dds_{suit}_{player}'].append(dds[f'dds_{suit}_{player}'])
-        cols['dds_source'].append(dds['dds_source'])
+        for deal_id, n_eval, s_eval, conv_flags, dds in zip(deal_ids, n_evals, s_evals, conv_flags_batch, dds_batch):
+            cols['deal_id'].append(deal_id)
+            cols['opener_hcp'].append(s_eval['hcp'])
+            cols['spades'].append(s_eval['spades'])
+            cols['hearts'].append(s_eval['hearts'])
+            cols['diamonds'].append(s_eval['diamonds'])
+            cols['clubs'].append(s_eval['clubs'])
+            cols['conv_flags'].append(conv_flags)
+            cols['responder_hcp'].append(n_eval['hcp'])
+            cols['spade_fit'].append(s_eval['spades'] + n_eval['spades'])
+            cols['heart_fit'].append(s_eval['hearts'] + n_eval['hearts'])
+            cols['dds_s'].append(dds['dds_s'])
+            cols['dds_h'].append(dds['dds_h'])
+            cols['dds_d'].append(dds['dds_d'])
+            cols['dds_c'].append(dds['dds_c'])
+            cols['dds_nt'].append(dds['dds_nt'])
+            cols['opp_game'].append(dds['opp_game'])
+            for suit in ('s', 'h', 'd', 'c', 'nt'):
+                for player in ('n', 'e', 's', 'w'):
+                    cols[f'dds_{suit}_{player}'].append(dds[f'dds_{suit}_{player}'])
+            cols['dds_source'].append(dds['dds_source'])
 
     return cols, candidates_count
 
@@ -109,7 +120,8 @@ def main():
     parser = argparse.ArgumentParser(description="High-performance true Double Dummy generator.")
     parser.add_argument("--deals", type=int, default=None, help="Total deals to simulate")
     parser.add_argument("--chunk-size", type=int, default=100000, help="Deals per raw parquet chunk")
-    parser.add_argument("--workers", type=int, default=None, help="Number of parallel worker processes")
+    parser.add_argument("--workers", type=int, default=1, help="Number of parallel worker processes (default 1: C++ DDS threads internally)")
+    parser.add_argument("--batch-size", type=int, default=MAX_DDS_BATCH, help=f"Deals per endplay calc_all_tables call (max {MAX_DDS_BATCH})")
     args = parser.parse_args()
 
     config_path = pipeline_dir / "config.yaml"
@@ -122,9 +134,11 @@ def main():
     total_deals = args.deals if args.deals is not None else config["simulation"].get("total_deals", 400000)
     chunk_size = args.chunk_size
 
-    # Optimal CPU workers
+    # Default to 1 process with DDS internal C++ multi-threading to avoid oversubscription
     num_cpus = os.cpu_count() or 4
-    num_workers = args.workers if args.workers is not None else max(1, num_cpus - 1)
+    num_workers = max(1, args.workers)
+    batch_size = max(1, min(args.batch_size, MAX_DDS_BATCH))
+    dds_threads = 0 if num_workers == 1 else 1
 
     output_dir = pipeline_dir / "output"
     chunks_dir = output_dir / "raw_chunks"
@@ -143,61 +157,90 @@ def main():
     print("=== BridgeLab True endplay DDS Generator ===")
     print(f"Total deals:        {total_deals:,}")
     print(f"Chunk size:         {chunk_size:,} deals/chunk ({num_chunks} chunks)")
-    print(f"Parallel workers:   {num_workers} processes (on {num_cpus} CPU cores)")
+    print(f"Parallel workers:   {num_workers} processes, dds_threads={dds_threads} (on {num_cpus} CPU cores)")
+    print(f"DDS batch size:     {batch_size} deals/call")
     print(f"Chunks directory:   {chunks_dir}")
 
     start_time = time.time()
     total_generated = 0
     total_candidates = 0
 
-    # Worker task slice size (e.g. 10,000 deals per sub-task for even distribution)
-    slice_size = min(10000, max(1000, chunk_size // (num_workers * 2)))
+    def write_chunk(chunk_idx: int, chunk_cols: dict):
+        chunk_table = pa.Table.from_arrays(
+            [pa.array(chunk_cols[name], type=schema.field(name).type) for name in schema.names],
+            schema=schema
+        )
+        chunk_file = chunks_dir / f"chunk_{chunk_idx:04d}.parquet"
+        pq.write_table(chunk_table, chunk_file, compression='snappy')
 
-    with ProcessPoolExecutor(max_workers=num_workers) as executor:
+    if num_workers == 1:
+        slice_size = max(batch_size, min(400, chunk_size))
         with tqdm(total=total_deals, desc="Generating & Solving", unit="deals") as pbar:
             for chunk_idx in range(num_chunks):
                 current_chunk_size = min(chunk_size, total_deals - total_generated)
                 if current_chunk_size <= 0:
                     break
-
-                # Prepare slices for parallel workers
-                futures = []
+                chunk_cols = {name: [] for name in schema.names}
                 chunk_start_id = total_generated
                 offset = 0
                 while offset < current_chunk_size:
                     current_slice = min(slice_size, current_chunk_size - offset)
-                    futures.append(
-                        executor.submit(_worker_process_range, chunk_start_id + offset, current_slice)
+                    slice_cols, c_count = _worker_process_range(
+                        chunk_start_id + offset, current_slice, batch_size=batch_size, dds_threads=0
                     )
-                    offset += current_slice
-
-                # Aggregate results for this chunk in memory
-                chunk_cols = {name: [] for name in schema.names}
-                for f in as_completed(futures):
-                    slice_cols, c_count = f.result()
                     total_candidates += c_count
                     for name in schema.names:
                         chunk_cols[name].extend(slice_cols[name])
+                    offset += current_slice
+                    pbar.update(current_slice)
+                    elapsed = time.time() - start_time
+                    rate = (total_generated + offset) / elapsed if elapsed > 0 else 0
+                    pbar.set_postfix({"deals/s": f"{rate:,.1f}", "chunk": f"{chunk_idx+1}/{num_chunks}"})
 
-                # Build PyArrow Table and write immediately to chunk file
-                chunk_table = pa.Table.from_arrays(
-                    [pa.array(chunk_cols[name], type=schema.field(name).type) for name in schema.names],
-                    schema=schema
-                )
-
-                chunk_file = chunks_dir / f"chunk_{chunk_idx:04d}.parquet"
-                pq.write_table(chunk_table, chunk_file, compression='snappy')
-
+                write_chunk(chunk_idx, chunk_cols)
                 total_generated += current_chunk_size
-                pbar.update(current_chunk_size)
+    else:
+        slice_size = min(10000, max(batch_size, chunk_size // (num_workers * 2)))
+        with ProcessPoolExecutor(max_workers=num_workers) as executor:
+            with tqdm(total=total_deals, desc="Generating & Solving", unit="deals") as pbar:
+                for chunk_idx in range(num_chunks):
+                    current_chunk_size = min(chunk_size, total_deals - total_generated)
+                    if current_chunk_size <= 0:
+                        break
 
-                # Update tqdm description with current speed
-                elapsed = time.time() - start_time
-                rate = total_generated / elapsed if elapsed > 0 else 0
-                pbar.set_postfix({
-                    "deals/s": f"{rate:,.0f}",
-                    "chunk": f"{chunk_idx+1}/{num_chunks}"
-                })
+                    futures = []
+                    chunk_start_id = total_generated
+                    offset = 0
+                    while offset < current_chunk_size:
+                        current_slice = min(slice_size, current_chunk_size - offset)
+                        futures.append(
+                            executor.submit(
+                                _worker_process_range,
+                                chunk_start_id + offset,
+                                current_slice,
+                                batch_size,
+                                dds_threads,
+                            )
+                        )
+                        offset += current_slice
+
+                    chunk_cols = {name: [] for name in schema.names}
+                    for f in as_completed(futures):
+                        slice_cols, c_count = f.result()
+                        total_candidates += c_count
+                        for name in schema.names:
+                            chunk_cols[name].extend(slice_cols[name])
+
+                    write_chunk(chunk_idx, chunk_cols)
+                    total_generated += current_chunk_size
+                    pbar.update(current_chunk_size)
+
+                    elapsed = time.time() - start_time
+                    rate = total_generated / elapsed if elapsed > 0 else 0
+                    pbar.set_postfix({
+                        "deals/s": f"{rate:,.1f}",
+                        "chunk": f"{chunk_idx+1}/{num_chunks}"
+                    })
 
     elapsed_total = time.time() - start_time
     total_rate = total_generated / elapsed_total if elapsed_total > 0 else 0

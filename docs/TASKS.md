@@ -18,9 +18,8 @@ Projektet er bevidst stoppet ved **Nords svartilstand i Experiment 001** (se [00
   - Godkende komplette svar-, genmeldings-, invitations-, udgangs- og sign-off-regler i [001-natural-rules.md](experiments/001-natural-rules.md).
 - **Krav:** Ingen uafklaret tilstand må falde tilbage til `Pass` uden eksplicit regel.
 
-### 2. Genskab fungerende Python test- og pipeline-miljø lokalt
-- **Status:** Mangler `pytest`, `endplay` og `google-cloud-storage` i `pipeline/.venv` (Python 3.14 er aktiv i `.venv`, mens [ARCHITECTURE.md](../ARCHITECTURE.md) anbefaler Python 3.12 eller 3.13 for `endplay`-kompatibilitet).
-- **Opgave:** Installér alle afhængigheder fra `pipeline/requirements.txt` i et kompatibelt `.venv` (Python 3.12/3.13), og verificér at hele `pipeline/tests/` kan køre grønt.
+### 2. Python test- og pipeline-miljø lokalt *(Løst)*
+- **Status:** Afsluttet — `pipeline/.venv` kører **Python 3.12.10** med installerede afhængigheder fra `pipeline/requirements.txt` (`endplay 0.5.12`, `pytest`, `duckdb`, m.fl.). Alle 52 tests i `pipeline/tests/` består.
 
 ---
 
@@ -29,7 +28,7 @@ Projektet er bevidst stoppet ved **Nords svartilstand i Experiment 001** (se [00
 ### Fase 1 – Miljø-, test- og datasætverifikation
 - [x] **1.1** Opsæt `pipeline/.venv` med Python 3.12/3.13 og alle pakker fra `pipeline/requirements.txt`.
 - [x] **1.2** Kør og bestå hele Python-testsuiten (`test_auction.py`, `test_core.py`, `test_duplicate_scoring.py`, `test_experiment.py`, `test_manifest.py`) samt `node pipeline/tests/verify_typescript_rng.js` og `npm --prefix web run build`.
-- [ ] **1.3** Generér et verificeret datasæt inkl. `pipeline/output/manifest.json` (`python pipeline/run_pipeline.py 400000`), og bekræft `SUM(deal_count) == 400000` og `dds_source = "endplay_dds"`.
+- [ ] **1.3** Generér et verificeret fuldskala-datasæt inkl. `pipeline/output/manifest.json` (`python pipeline/run_pipeline.py 400000`), og bekræft `SUM(deal_count) == 400000` og `dds_source = "endplay_dds"`. *(Delvist verificeret: 1.000 spil kørt og verificeret end-to-end med batchet `endplay_dds` ved ~12,3 spil/s; `SUM(deal_count) == 1000`, `dds_source = "endplay_dds"` og gyldig `manifest.json`. 400.000 spil tager ~8,7 timer på 12 kerner og er derfor ikke kørt endnu.)*
 
 ### Fase 2 – Komplet meldemotor for Experiment 001
 - [ ] **2.1** Opdatér og frys godkendte regelsæt i `docs/experiments/001-flannery-rules*.md` og `docs/experiments/001-natural-rules.md` med nye versionsnumre.
