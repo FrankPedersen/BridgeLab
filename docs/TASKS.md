@@ -37,7 +37,7 @@ Fase 2 og Fase 3 er nu implementeret for **Experiment 001** med godkendte og fro
 ### Fase 4 – Frontend & produktionsdata (GCS + React UI)
 - [ ] **4.1** Upload `manifest.json` (og opdaterede `bridge_olap.parquet` / `sample_deals.parquet` efter behov) til `gs://bridge-dds-explorer-data/v1/`, inkl. verificering i `web/` mod manifestet samt opsætning af 95 GB/md. egress-kvote i GCP Console.
 - [ ] **4.2** Verificér at web-appen i `web/src/App.tsx` indlæser fra GCS med kontrolleret fejlvisning (`No verified dataset loaded`) ved manglende datasæt, og at `/flannery`, `/weak-two`, `/multi`, `/precision` og `/explorer` bruger samme filtermotor.
-- [ ] **4.3** Implementér evt. dedikeret visning af Experiment 001-resultater i web-UI'et i den fastlagte rækkefølge fra [001-flannery-vs-natural.md](experiments/001-flannery-vs-natural.md) afsnit 30, med skarp adskillelse mellem DDS-potentiale og nåede kontrakter.
+- [x] **4.3** Implementér dedikeret visning af Experiment 001-resultater i web-UI'et (`web/src/pages/Experiment001Page.tsx`, rute `/experiment-001`) i den fastlagte 9-punkts rækkefølge fra [001-flannery-vs-natural.md](experiments/001-flannery-vs-natural.md) afsnit 30, med skarp adskillelse mellem DDS-potentiale, nåede kontrakter og forklarende metode.
 
 ### Fase 5 – Senere udvidelser & lav-prioritet (Ikke påbegyndt)
 - [ ] **5.1** IMP-konvertering, konfidensintervaller, standardfejl og bootstrap-analyse. *(Delvist implementeret: WBF IMP-konvertering, standardfejl, 95 % konfidensinterval og tosidet parret fortegnstest er nu indbygget i `pipeline/evaluation.py`; bootstrap mangler.)*

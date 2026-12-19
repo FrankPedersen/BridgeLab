@@ -6,6 +6,7 @@ import { WeakTwoPage } from './pages/WeakTwoPage';
 import { PrecisionPage } from './pages/PrecisionPage';
 import { ExplorerPage } from './pages/ExplorerPage';
 import { MultiPage } from './pages/MultiPage';
+import { Experiment001Page } from './pages/Experiment001Page';
 import { OlapColumns, loadOlapDataset, runBridgeQuery } from './engine/bridgeQueryEngine';
 import { SampleDealsDataset, loadSampleDeals } from './engine/sampleDealsEngine';
 import { Database, Cpu, ExternalLink } from 'lucide-react';
@@ -21,6 +22,7 @@ export function App() {
     if (path.includes('/precision')) return '/precision';
     if (path.includes('/multi')) return '/multi';
     if (path.includes('/explorer')) return '/explorer';
+    if (path.includes('/experiment-001')) return '/experiment-001';
     return '/';
   };
 
@@ -226,6 +228,10 @@ export function App() {
             fallbackSummary={summaries.global}
             onLatencyUpdate={handleLatencyUpdate}
           />
+        )}
+
+        {currentPath === '/experiment-001' && (
+          <Experiment001Page />
         )}
       </main>
 
