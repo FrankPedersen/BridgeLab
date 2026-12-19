@@ -46,7 +46,26 @@
     "tieCount": 2051,
     "tiePct": 71.34,
     "meanScoreDifference": -8.04,
-    "medianScoreDifference": 0.0
+    "medianScoreDifference": 0.0,
+    "scoreDifferenceStats": {
+      "mean": -8.0417,
+      "stdDev": 76.87,
+      "stdError": 1.4336,
+      "ci95Low": -10.8517,
+      "ci95High": -5.2318
+    },
+    "impDifferenceStats": {
+      "mean": -0.2546,
+      "stdDev": 1.9654,
+      "stdError": 0.0367,
+      "ci95Low": -0.3265,
+      "ci95High": -0.1828
+    },
+    "pairedSignTest": {
+      "nonTieDeals": 824,
+      "zScore": -9.2665,
+      "pValueTwoSided": 1.9226584366299577e-20
+    }
   },
   "metadata": {
     "experimentId": "EXP-001",
@@ -73,7 +92,7 @@
     "ddsEngine": "endplay",
     "ddsVersion": "0.5.12",
     "scoringMethod": "duplicate_ns_none_vul",
-    "gitCommit": "5a562d94afdaec510c46290531cf0d865d751f43",
+    "gitCommit": "2d72d8cb279ac9af51438b9f520b8ad45bfffac2",
     "eligibleDealIds": [
       193,
       279,
