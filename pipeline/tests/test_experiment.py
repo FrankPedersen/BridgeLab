@@ -25,6 +25,7 @@ from evaluation import (
     DealEvaluation,
     StrategyEvaluation,
     aggregate_paired_evaluations,
+    duplicate_diff_to_imp,
     evaluate_contract_with_dds,
     is_game_contract,
 )
@@ -370,3 +371,32 @@ def test_run_and_evaluate_experiment_with_precomputed_dds():
     assert report["metadata"]["strategyB"]["version"] == "1.1.0"
     assert report["metadata"]["manifestRef"] == {"datasetVersion": "test"}
     assert len(report["metadata"]["eligibleDealIds"]) == len(eligible)
+
+
+def test_wbf_imp_conversion_and_paired_statistics():
+    assert duplicate_diff_to_imp(0) == 0
+    assert duplicate_diff_to_imp(10) == 0
+    assert duplicate_diff_to_imp(20) == 1
+    assert duplicate_diff_to_imp(-40) == -1
+    assert duplicate_diff_to_imp(160) == 4
+    assert duplicate_diff_to_imp(-420) == -9
+    assert duplicate_diff_to_imp(4000) == 24
+    assert duplicate_diff_to_imp(-4500) == -24
+
+    # Check pairedSignTest & SE/CI fields are populated when evaluating >=2 eligible deals
+    eligible = select_eligible_deal_ids(500, seed_start=0)
+    assert len(eligible) >= 2
+    synthetic_tables = {
+        deal_id: {f"dds_{s}_{p}": 9 for s in ("s", "h", "d", "c", "nt") for p in ("n", "e", "s", "w")}
+        for deal_id in eligible
+    }
+    report = run_and_evaluate_experiment(
+        generated_deals=500,
+        seed_start=0,
+        dds_tables_by_deal_id=synthetic_tables,
+    )
+    comp = report["comparison"]
+    assert comp["scoreDifferenceStats"]["stdError"] is not None
+    assert comp["scoreDifferenceStats"]["ci95Low"] <= comp["scoreDifferenceStats"]["mean"] <= comp["scoreDifferenceStats"]["ci95High"]
+    assert comp["impDifferenceStats"]["stdError"] is not None
+    assert comp["pairedSignTest"]["nonTieDeals"] == comp["flanneryHigherCount"] + comp["naturalHigherCount"]

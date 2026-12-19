@@ -40,7 +40,7 @@ Fase 2 og Fase 3 er nu implementeret for **Experiment 001** med godkendte og fro
 - [ ] **4.3** Implementér evt. dedikeret visning af Experiment 001-resultater i web-UI'et i den fastlagte rækkefølge fra [001-flannery-vs-natural.md](experiments/001-flannery-vs-natural.md) afsnit 30, med skarp adskillelse mellem DDS-potentiale og nåede kontrakter.
 
 ### Fase 5 – Senere udvidelser & lav-prioritet (Ikke påbegyndt)
-- [ ] **5.1** IMP-konvertering, konfidensintervaller, standardfejl og bootstrap-analyse.
+- [ ] **5.1** IMP-konvertering, konfidensintervaller, standardfejl og bootstrap-analyse. *(Delvist implementeret: WBF IMP-konvertering, standardfejl, 95 % konfidensinterval og tosidet parret fortegnstest er nu indbygget i `pipeline/evaluation.py`; bootstrap mangler.)*
 - [ ] **5.2** Konkurrencemeldinger (modstanderes indmeldinger/doblinger), zone- og sædevariation.
 - [ ] **5.3** Synkronisering af øvrige konventionsgrænser (`Weak Two`, `Precision 1♣`, `Multi 2♦`) med Konventionstrænerens konventionskort.
 - [ ] **5.4** *(Lav prioritet)* Flyt selve web-hostingen (`web/`) fra GitHub Pages til Google Cloud (inkl. opdatering af `.github/workflows/deploy.yml`, `base` i `web/vite.config.ts` og routing under `kontraktbridge.dk`).

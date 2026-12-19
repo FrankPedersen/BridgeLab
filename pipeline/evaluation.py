@@ -1,7 +1,8 @@
 """Structures and aggregation helpers for auction and contract evaluations."""
 
 from dataclasses import dataclass
-from statistics import mean, median
+import math
+from statistics import mean, median, stdev
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from auction import Auction, FinalContract, Seat
@@ -193,6 +194,57 @@ def _summarize_strategy(evals: Sequence[CompleteStrategyEvaluation]) -> Dict[str
     }
 
 
+_WBF_IMP_UPPER_BOUNDS = (
+    10, 40, 80, 120, 160, 210, 260, 310, 360, 420, 490, 590,
+    740, 890, 1090, 1290, 1490, 1740, 1990, 2240, 2490, 2990, 3490, 3990,
+)
+
+
+def duplicate_diff_to_imp(score_diff: int) -> int:
+    """Convert a raw duplicate-score difference (A - B) to signed WBF IMPs."""
+    abs_diff = abs(int(score_diff))
+    imp = 24
+    for value, upper in enumerate(_WBF_IMP_UPPER_BOUNDS):
+        if abs_diff <= upper:
+            imp = value
+            break
+    if score_diff < 0:
+        return -imp
+    return imp
+
+
+def _mean_se_ci95(values: Sequence[float]) -> Dict[str, Optional[float]]:
+    n = len(values)
+    if n == 0:
+        return {"mean": None, "stdDev": None, "stdError": None, "ci95Low": None, "ci95High": None}
+    m = float(mean(values))
+    if n < 2:
+        return {"mean": round(m, 4), "stdDev": None, "stdError": None, "ci95Low": None, "ci95High": None}
+    sd = float(stdev(values))
+    se = sd / math.sqrt(n)
+    margin = 1.96 * se
+    return {
+        "mean": round(m, 4),
+        "stdDev": round(sd, 4),
+        "stdError": round(se, 4),
+        "ci95Low": round(m - margin, 4),
+        "ci95High": round(m + margin, 4),
+    }
+
+
+def _sign_test_stats(wins_a: int, wins_b: int) -> Dict[str, Optional[float]]:
+    n = wins_a + wins_b
+    if n == 0:
+        return {"nonTieDeals": 0, "zScore": None, "pValueTwoSided": None}
+    z = (wins_a - 0.5 * n) / math.sqrt(n * 0.25)
+    p = math.erfc(abs(z) / math.sqrt(2.0))
+    return {
+        "nonTieDeals": n,
+        "zScore": round(z, 4),
+        "pValueTwoSided": p,
+    }
+
+
 def aggregate_paired_evaluations(
     generated_deals: int,
     paired_evaluations: Sequence[PairedDealEvaluation],
@@ -206,6 +258,7 @@ def aggregate_paired_evaluations(
     strategy_a_evals = [item.strategy_a for item in paired_evaluations]
     strategy_b_evals = [item.strategy_b for item in paired_evaluations]
     diffs = [item.score_difference for item in paired_evaluations]
+    imp_diffs = [duplicate_diff_to_imp(d) for d in diffs]
 
     flannery_higher = sum(1 for item in paired_evaluations if item.winner == "FLANNERY")
     natural_higher = sum(1 for item in paired_evaluations if item.winner == "NATURAL")
@@ -213,6 +266,10 @@ def aggregate_paired_evaluations(
 
     def pct(count: int, denom: int) -> Optional[float]:
         return round(count * 100.0 / denom, 2) if denom else None
+
+    score_stats = _mean_se_ci95(diffs)
+    imp_stats = _mean_se_ci95(imp_diffs)
+    sign_stats = _sign_test_stats(flannery_higher, natural_higher)
 
     return {
         "population": {
@@ -231,6 +288,9 @@ def aggregate_paired_evaluations(
             "tiePct": pct(ties, eligible_deals),
             "meanScoreDifference": round(float(mean(diffs)), 2) if diffs else None,
             "medianScoreDifference": round(float(median(diffs)), 2) if diffs else None,
+            "scoreDifferenceStats": score_stats,
+            "impDifferenceStats": imp_stats,
+            "pairedSignTest": sign_stats,
         },
         "metadata": metadata or {},
     }
