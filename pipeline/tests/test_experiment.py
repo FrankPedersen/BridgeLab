@@ -12,16 +12,32 @@ from bidding_strategy import (
     AlwaysPassStrategy,
     FlanneryExperimentStrategy,
     FlanneryExperimentStrategyV1_1,
+    FlanneryExperimentStrategyV1_2,
     Natural1HExperimentStrategy,
+    Natural1HExperimentStrategyV1_1,
     StrategyMetadata,
     StrategyState,
     UncoveredStrategyState,
 )
-from duplicate_scoring import Denomination, Vulnerability
+from duplicate_scoring import Denomination, DoubledState, Vulnerability
 from experiment import Experiment
-from evaluation import DealEvaluation, StrategyEvaluation
+from evaluation import (
+    DealEvaluation,
+    StrategyEvaluation,
+    aggregate_paired_evaluations,
+    evaluate_contract_with_dds,
+    is_game_contract,
+)
+from auction import FinalContract
 from deal_prng import evaluate_hand, generate_deal
-from experiment_runner import run_paired_opening_experiment
+from experiment_runner import (
+    evaluate_paired_deal,
+    run_and_evaluate_experiment,
+    run_complete_auction,
+    run_paired_complete_experiment,
+    run_paired_opening_experiment,
+    select_eligible_deal_ids,
+)
 
 
 def metadata(name):
@@ -203,3 +219,154 @@ def test_paired_runner_stops_at_uncovered_north_response():
 def test_paired_runner_rejects_invalid_deal_id_sets(deal_ids):
     with pytest.raises(ValueError):
         run_paired_opening_experiment(deal_ids)
+
+
+def _make_hand(spades, hearts, diamonds, clubs):
+    """Build 13-card tuple from suit offsets: S=0, H=13, D=26, C=39; rank 2=0..A=12."""
+    cards = (
+        [0 + r for r in spades]
+        + [13 + r for r in hearts]
+        + [26 + r for r in diamonds]
+        + [39 + r for r in clubs]
+    )
+    assert len(cards) == 13
+    return tuple(cards)
+
+
+def test_flannery_v1_2_resolves_fourteen_hcp_4522_as_maximum():
+    # 14 HCP, 4-5-2-2, both minors stopped (SA(4), SJ(1), HK(3), HQ(2), DQ(2), CQ(2))
+    south_stopped = _make_hand([12, 9, 0, 1], [11, 10, 0, 1, 2], [10, 0], [10, 0])
+    assert evaluate_hand(list(south_stopped))["hcp"] == 14
+    auction = Auction(Seat.SOUTH, Vulnerability.NONE, (
+        Call.bid_call(2, Denomination.DIAMONDS),
+        Call.pass_call(),
+        Call.bid_call(2, Denomination.NOTRUMP),
+        Call.pass_call(),
+    ))
+    state = StrategyState(south_stopped, Seat.SOUTH, Vulnerability.NONE, Seat.SOUTH, auction)
+    call, rule_id = FlanneryExperimentStrategyV1_2().choose_call_with_trace(state)
+    assert call == Call.bid_call(3, Denomination.NOTRUMP)
+    assert rule_id == "FLAN-S-2NT-REBID-006"
+
+    # 14 HCP, 4-5-2-2, clubs not stopped (no Q/K/A)
+    south_unstopped = _make_hand([12, 11, 0, 1], [12, 10, 0, 1, 2], [9, 0], [0, 1])
+    assert evaluate_hand(list(south_unstopped))["hcp"] == 14
+    state2 = StrategyState(south_unstopped, Seat.SOUTH, Vulnerability.NONE, Seat.SOUTH, auction)
+    call2, rule_id2 = FlanneryExperimentStrategyV1_2().choose_call_with_trace(state2)
+    assert call2 == Call.bid_call(3, Denomination.SPADES)
+    assert rule_id2 == "FLAN-S-2NT-REBID-007"
+
+
+def test_complete_paired_experiment_zero_uncovered_states():
+    eligible_ids = select_eligible_deal_ids(5000, seed_start=0)
+    assert len(eligible_ids) >= 20
+    results = run_paired_complete_experiment(eligible_ids)
+    assert len(results) == len(eligible_ids)
+    for item in results:
+        assert item.strategy_a.auction.is_complete
+        assert item.strategy_b.auction.is_complete
+        assert item.strategy_a.strategy_version == "1.2.0"
+        assert item.strategy_b.strategy_version == "1.1.0"
+        assert all(t.rule_id for t in item.strategy_a.rule_trace)
+        assert all(t.rule_id for t in item.strategy_b.rule_trace)
+        # South opens 2D in Flannery v1.2 so deals are never passed out
+        assert item.strategy_a.final_contract is not None
+
+
+def test_flannery_and_natural_specific_auction_paths():
+    # South max 14 HCP, 4-5-2-2, both minors stopped (SA, SJ, HK, HQ, DQ, CQ)
+    south = _make_hand([12, 9, 0, 1], [11, 10, 0, 1, 2], [10, 0], [10, 0])
+    # Disjoint North: 13 HCP GF with 3 hearts (SK(3), SQ(2), HA(4), DK(3), CJ(1))
+    north = _make_hand([11, 10, 2], [12, 3, 4], [11, 1, 2], [9, 1, 2, 3])
+    assert evaluate_hand(list(south))["hcp"] == 14
+    assert evaluate_hand(list(north))["hcp"] == 13
+    used = set(south) | set(north)
+    assert len(used) == 26
+    remaining = [c for c in range(52) if c not in used]
+    east = tuple(remaining[:13])
+    west = tuple(remaining[13:])
+    hands = (north, east, south, west)
+
+    flan = run_complete_auction(0, hands, FlanneryExperimentStrategyV1_2())
+    nat = run_complete_auction(0, hands, Natural1HExperimentStrategyV1_1())
+    # Flannery v1.2.0 leaves South's 3NT rebid in place (FLAN-N-CONT-2NT-PASS-3NT); Natural jumps to 4H.
+    assert flan.final_contract == FinalContract(3, Denomination.NOTRUMP, Seat.NORTH, DoubledState.UNDOUBLED)
+    assert nat.final_contract == FinalContract(4, Denomination.HEARTS, Seat.SOUTH, DoubledState.UNDOUBLED)
+    assert flan.rule_trace[0].rule_id == "FLAN-S-OPEN-001"
+    assert flan.rule_trace[2].rule_id == "FLAN-N-RESP-GF-2NT"
+    assert flan.rule_trace[4].rule_id == "FLAN-S-2NT-REBID-006"
+    assert flan.rule_trace[6].rule_id == "FLAN-N-CONT-2NT-PASS-3NT"
+    assert nat.rule_trace[0].rule_id == "NAT-S-OPEN-001"
+    assert nat.rule_trace[2].rule_id == "NAT-N-RESP-GF-4H"
+
+
+def test_natural_v1_1_weak_pass_and_scoring_denominators():
+    # South 14 HCP 4-5-2-2
+    south = _make_hand([12, 9, 0, 1], [11, 10, 0, 1, 2], [10, 0], [10, 0])
+    # Disjoint North 0 HCP -> Natural passes 1H; Flannery plays 2H sign-off (North is declarer)
+    north = _make_hand([3, 4, 5], [3, 4, 5], [1, 2, 3], [1, 2, 3, 4])
+    used = set(south) | set(north)
+    assert len(used) == 26
+    remaining = [c for c in range(52) if c not in used]
+    hands = (north, tuple(remaining[:13]), south, tuple(remaining[13:]))
+
+    flan = run_complete_auction(0, hands, FlanneryExperimentStrategyV1_2())
+    nat = run_complete_auction(0, hands, Natural1HExperimentStrategyV1_1())
+    assert flan.final_contract == FinalContract(2, Denomination.HEARTS, Seat.NORTH, DoubledState.UNDOUBLED)
+    assert nat.final_contract == FinalContract(1, Denomination.HEARTS, Seat.SOUTH, DoubledState.UNDOUBLED)
+
+    # 8 tricks for both N and S in hearts -> Flannery 2H (N) = +110, Natural 1H (S) = +110
+    # Give N 7 tricks (2H down 1 = -50) and S 8 tricks (1H+1 = +110) to test asymmetric declarer lookup
+    dds = {f"dds_{s}_{p}": 9 for s in ("s", "h", "d", "c", "nt") for p in ("n", "e", "s", "w")}
+    dds["dds_h_n"] = 7
+    dds["dds_h_s"] = 8
+    from experiment_runner import PairedAuctionResult
+    pr = PairedAuctionResult(deal_id=99, strategy_a=flan, strategy_b=nat)
+    evaluated = evaluate_paired_deal(pr, dds)
+    assert evaluated.strategy_a.duplicate_score == -50
+    assert evaluated.strategy_b.duplicate_score == 110
+    assert evaluated.score_difference == -160
+    assert evaluated.winner == "NATURAL"
+
+    agg = aggregate_paired_evaluations(generated_deals=10, paired_evaluations=[evaluated])
+    assert agg["population"]["generatedDeals"] == 10
+    assert agg["population"]["eligibleDeals"] == 1
+    assert agg["population"]["populationPercentage"] == 10.0
+    assert agg["strategyA"]["contractsDown"] == 1
+    assert agg["strategyB"]["contractsMade"] == 1
+    assert agg["comparison"]["naturalHigherCount"] == 1
+    assert agg["comparison"]["meanScoreDifference"] == -160.0
+
+    # Passed-out evaluation must score 0
+    passed_out = Auction(Seat.SOUTH, Vulnerability.NONE, (
+        Call.pass_call(), Call.pass_call(), Call.pass_call(), Call.pass_call()
+    ))
+    po_eval = evaluate_contract_with_dds("test", "1.0.0", passed_out, (), dds)
+    assert po_eval.final_contract is None
+    assert po_eval.duplicate_score == 0
+    assert is_game_contract(FinalContract(3, Denomination.NOTRUMP, Seat.SOUTH, DoubledState.UNDOUBLED))
+    assert not is_game_contract(FinalContract(3, Denomination.HEARTS, Seat.SOUTH, DoubledState.UNDOUBLED))
+    assert is_game_contract(FinalContract(4, Denomination.HEARTS, Seat.SOUTH, DoubledState.UNDOUBLED))
+    assert is_game_contract(FinalContract(6, Denomination.SPADES, Seat.SOUTH, DoubledState.UNDOUBLED))
+
+
+def test_run_and_evaluate_experiment_with_precomputed_dds():
+    # Use a tiny population with synthetic DDS tables to test full orchestration without heavy DDS runtime
+    eligible = select_eligible_deal_ids(200, seed_start=0)
+    assert len(eligible) > 0
+    synthetic_tables = {
+        deal_id: {f"dds_{s}_{p}": 9 for s in ("s", "h", "d", "c", "nt") for p in ("n", "e", "s", "w")}
+        for deal_id in eligible
+    }
+    report = run_and_evaluate_experiment(
+        generated_deals=200,
+        seed_start=0,
+        dds_tables_by_deal_id=synthetic_tables,
+        manifest_ref={"datasetVersion": "test"},
+    )
+    assert report["population"]["generatedDeals"] == 200
+    assert report["population"]["eligibleDeals"] == len(eligible)
+    assert report["metadata"]["strategyA"]["version"] == "1.2.0"
+    assert report["metadata"]["strategyB"]["version"] == "1.1.0"
+    assert report["metadata"]["manifestRef"] == {"datasetVersion": "test"}
+    assert len(report["metadata"]["eligibleDealIds"]) == len(eligible)

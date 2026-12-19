@@ -4,19 +4,12 @@ Dette dokument samler den aktuelle opgavestruktur og rækkefølge for videreudvi
 
 ---
 
-## Næste opgave lige nu (Blokerende første skridt)
+## Næste opgave lige nu
 
-Projektet er bevidst stoppet ved **Nords svartilstand i Experiment 001** (se [001-flannery-vs-natural.md](experiments/001-flannery-vs-natural.md) afsnit 35). Før der skrives yderligere meldelogik eller produceres statistik, skal følgende to opgaver løses:
+Fase 2 og Fase 3 er nu implementeret for **Experiment 001** med godkendte og frosne regelsæt (`flannery-exp001` v1.2.0 og `natural-1h-exp001` v1.1.0). Næste oplagte skridt er at køre **EXP-001** på et statistisk stærkt udvalg (fx **100.000 genererede spil → ca. 690 Flannery-spil**, tager kun ~1 minut med `endplay_dds` fordi vi kun løser DDS for de **~0,69 %** eligible deals!) og derefter evt. vise resultaterne i web-UI'et.
 
-### 1. Domænegodkendelse af svar- og fortsættelsesregler for Experiment 001 (`EXP-001`)
-- **Status:** Afventer bridgedomæne-beslutning (`UNDEFINED - DOMAIN DECISION REQUIRED`).
-- **Hvad der mangler for Flannery (`flannery-exp001`):**
-  - Fastsætte eksakte HP-tærskler og prioritetsregler for Nords svar efter `2D - Pass` (bl.a. hvornår Nord vælger `2NT`, `2H`, `2S`, `3C`, `3D`, `4H`, `4S` eller `Pass`).
-  - Afklare den uafdækkede grænse for `4-5-2-2` med præcis `14 HCP` (i [001-flannery-rules-v1.1.md](experiments/001-flannery-rules-v1.1.md) dækker minimum `11–13 HCP` og maksimum `15 HCP`, så `14 HCP` er p.t. `UncoveredStrategyState`).
-  - Fastsætte Nords fortsættelser efter Syds genmelding (fx efter `2D - Pass - 2NT - Pass - 3C/3D/3H/3S/3NT/4C/4D`).
-- **Hvad der mangler for Natural 1H (`natural-1h-exp001`):**
-  - Godkende komplette svar-, genmeldings-, invitations-, udgangs- og sign-off-regler i [001-natural-rules.md](experiments/001-natural-rules.md).
-- **Krav:** Ingen uafklaret tilstand må falde tilbage til `Pass` uden eksplicit regel.
+### 1. Domænegodkendelse af svar- og fortsættelsesregler for Experiment 001 (`EXP-001`) *(Løst)*
+- **Status:** Godkendt og frosset i [001-flannery-rules-v1.2.md](experiments/001-flannery-rules-v1.2.md) og [001-natural-rules-v1.1.md](experiments/001-natural-rules-v1.1.md). Verificeret med **0 uafdækkede tilstande** på 50.000 genererede spil (344 eligible / 0,69 %).
 
 ### 2. Python test- og pipeline-miljø lokalt *(Løst)*
 - **Status:** Afsluttet — `pipeline/.venv` kører **Python 3.12.10** med installerede afhængigheder fra `pipeline/requirements.txt` (`endplay 0.5.12`, `pytest`, `duckdb`, m.fl.). Alle 52 tests i `pipeline/tests/` består.
@@ -31,19 +24,15 @@ Projektet er bevidst stoppet ved **Nords svartilstand i Experiment 001** (se [00
 - [ ] **1.3** Generér et verificeret fuldskala-datasæt inkl. `pipeline/output/manifest.json` (`python pipeline/run_pipeline.py 400000`), og bekræft `SUM(deal_count) == 400000` og `dds_source = "endplay_dds"`. *(Delvist verificeret: 1.000 spil kørt og verificeret end-to-end med batchet `endplay_dds` ved ~12,3 spil/s; `SUM(deal_count) == 1000`, `dds_source = "endplay_dds"` og gyldig `manifest.json`. 400.000 spil tager ~8,7 timer på 12 kerner og er derfor ikke kørt endnu.)*
 
 ### Fase 2 – Komplet meldemotor for Experiment 001
-- [ ] **2.1** Opdatér og frys godkendte regelsæt i `docs/experiments/001-flannery-rules*.md` og `docs/experiments/001-natural-rules.md` med nye versionsnumre.
-- [ ] **2.2** Implementér Nords svar, Syds genmeldinger og fortsættelser i `pipeline/bidding_strategy.py` med fuld `RuleTrace`-sporbarhed og fortsat `UncoveredStrategyState` for udefinerede tilstande.
-- [ ] **2.3** Udvid `pipeline/experiment_runner.py` fra `run_paired_opening_experiment` til en fuld parret meldeforløbs-runner (`Auction.is_complete()`), der returnerer `FinalContract` eller Pass-out uden uafklarede tilstande.
-- [ ] **2.4** Skriv enhedstests i `pipeline/tests/test_experiment.py` for alle nye svar-, genmeldings- og afslutningsregler samt identiske deal-IDs for begge strategier.
+- [x] **2.1** Opdatér og frys godkendte regelsæt i [001-flannery-rules-v1.2.md](experiments/001-flannery-rules-v1.2.md) og [001-natural-rules-v1.1.md](experiments/001-natural-rules-v1.1.md) med nye versionsnumre.
+- [x] **2.2** Implementér Nords svar, Syds genmeldinger og fortsættelser i `pipeline/bidding_strategy.py` (`FlanneryExperimentStrategyV1_2` og `Natural1HExperimentStrategyV1_1`) med fuld `RuleTrace`-sporbarhed og fortsat `UncoveredStrategyState` for udefinerede tilstande.
+- [x] **2.3** Udvid `pipeline/experiment_runner.py` med fuld parret meldeforløbs-runner (`run_paired_complete_experiment` / `run_complete_auction` til `Auction.is_complete`), der returnerer `FinalContract` eller Pass-out uden uafklarede tilstande.
+- [x] **2.4** Skriv enhedstests i `pipeline/tests/test_experiment.py` for nye svar-, genmeldings- og afslutningsregler samt identiske deal-IDs for begge strategier.
 
 ### Fase 3 – DDS-evaluering, duplikatscoring & aggregering
-- [ ] **3.1** Kobl fulde meldeforløb sammen med `solve_deal` i `pipeline/dds_engine.py` og scoring i `pipeline/duplicate_scoring.py` til `StrategyEvaluation` og `DealEvaluation` (`pipeline/evaluation.py`).
-- [ ] **3.2** Implementér aggregering i henhold til afsnit 24–26 i [001-flannery-vs-natural.md](experiments/001-flannery-vs-natural.md):
-  - Population (`generated_deals`, `eligible_deals`, procentdel)
-  - Kontraktniveauer pr. strategi (`passed out`, `partscore`, `game`, `small slam`, `grand slam`)
-  - Præstation pr. strategi (`made`, `down`, gennemsnitlig og median duplikatscore)
-  - Parret sammenligning (højeste score pr. strategi, uafgjort, gennemsnitlig/median scoreforskel)
-- [ ] **3.3** Gem eksperimentoutput med fuld reference til kildedatasættets `manifest.json`, strategi-versioner og Git-commit (afsnit 28–29).
+- [x] **3.1** Kobl fulde meldeforløb sammen med `solve_deals_batch` i `pipeline/dds_engine.py` og scoring i `pipeline/duplicate_scoring.py` i `pipeline/evaluation.py` (`CompleteStrategyEvaluation` og `PairedDealEvaluation`).
+- [x] **3.2** Implementér aggregering (`aggregate_paired_evaluations`) i henhold til afsnit 24–26 i [001-flannery-vs-natural.md](experiments/001-flannery-vs-natural.md).
+- [x] **3.3** Gem eksperimentoutput med fuld reference til kildedatasættets `manifest.json`, strategi-versioner og Git-commit (`run_and_evaluate_experiment`; første smoke-rapport gemt i `pipeline/output/exp001_report_1000.json`).
 
 ### Fase 4 – Frontend & produktionsdata (GCS + React UI)
 - [ ] **4.1** Upload `manifest.json` (og opdaterede `bridge_olap.parquet` / `sample_deals.parquet` efter behov) til `gs://bridge-dds-explorer-data/v1/`, inkl. verificering i `web/` mod manifestet samt opsætning af 95 GB/md. egress-kvote i GCP Console.
